@@ -1,0 +1,48 @@
+version: 1
+# 各平台映射默认值。交付说明中注明：需对照各平台当前规则复核后再上线。
+platforms:
+  xiaoyuzhou:
+    title_max: 30
+    subtitle_max: 20
+    intro_max: 600
+    disclosure_max: 120
+    tag_max_count: 3
+    tag_max_len: 12
+    guest_max_count: 4
+    csv_headers: [title, subtitle, intro, disclosure_text, chapters, guests, tags, season, episode_no, publish_time]
+    file_names:
+      metadata: metadata.json
+      csv: metadata.csv
+      report: report.txt
+  ximalaya:
+    title_max: 40
+    subtitle_max: 25
+    intro_max: 1000
+    disclosure_max: 160
+    tag_max_count: 5
+    tag_max_len: 16
+    guest_max_count: 6
+    csv_headers: [album_title, title, summary, description, guests, tags, season, episode_no, publish_at]
+    file_names:
+      metadata: metadata.json
+      csv: metadata.csv
+      report: report.txt
+  generic:
+    title_max: 60
+    subtitle_max: 40
+    intro_max: 2000
+    disclosure_max: 200
+    tag_max_count: 10
+    tag_max_len: 24
+    guest_max_count: 10
+    csv_headers: [title, subtitle, intro, disclosure_text, chapters, guests, tags, season, episode_no, publish_time]
+    file_names:
+      metadata: metadata.json
+      csv: metadata.csv
+      report: report.txt
+
+covers:
+  - size: 3000
+  - size: 1400
+
+audio_dir: audio

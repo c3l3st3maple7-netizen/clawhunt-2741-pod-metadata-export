@@ -1,0 +1,12 @@
+fastapi==0.165.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9
+httpx==0.28.1
+uvicorn==0.34.0
+alembic==1.14.1
+pytest==8.3.4
+ruff==0.8.4
+mypy==1.14.0
+types-PyYAML==6.0.12.20240917
+pyyaml==6.0.3
+pillow==13.0.0

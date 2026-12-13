@@ -1,0 +1,28 @@
+[
+  {
+    "platform": "xiaoyuzhou",
+    "path": "samples/xiaoyuzhou.zip",
+    "sha256": "61d0df54aa2469357ea713b9a0ec4780dbecb2ccdf294ed9ce2a79e3caa6bf06",
+    "files": [
+      "audio/ep-201.mp3",
+      "covers/cover-1400.jpg",
+      "covers/cover-3000.jpg",
+      "metadata.csv",
+      "metadata.json",
+      "report.txt"
+    ]
+  },
+  {
+    "platform": "ximalaya",
+    "path": "samples/ximalaya.zip",
+    "sha256": "8e00ae9ecadcab2a55d61e277424cb844db28142c0f240bfe041fc845d37bf9b",
+    "files": [
+      "audio/ep-201.mp3",
+      "covers/cover-1400.jpg",
+      "covers/cover-3000.jpg",
+      "metadata.csv",
+      "metadata.json",
+      "report.txt"
+    ]
+  }
+]
