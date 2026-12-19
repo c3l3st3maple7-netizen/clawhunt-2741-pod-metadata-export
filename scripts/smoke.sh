@@ -31,17 +31,26 @@ trap cleanup EXIT INT TERM
 "$PYTHON" -m moto.server -H 127.0.0.1 -p "$MOTO_PORT" >"$MOTO_LOG" 2>&1 &
 MOTO_PID=$!
 
+# Start from an empty schema so the smoke is independent of whatever ran before it.
+"$PYTHON" - <<'PY'
+from sqlalchemy import text
+
+from app.db import Base, engine
+
+Base.metadata.drop_all(engine)
+with engine.begin() as conn:
+    conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+PY
+
 "$PYTHON" -m alembic upgrade head >/dev/null
 
 "$PYTHON" - <<'PY'
 import time
 
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal
 from app.seed import seed_all, seed_storage
 from app.storage import S3ObjectStorage
 
-Base.metadata.drop_all(engine)
-Base.metadata.create_all(engine)
 storage = S3ObjectStorage.from_env()
 for _ in range(80):
     try:
