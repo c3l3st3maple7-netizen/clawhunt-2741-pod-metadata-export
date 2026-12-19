@@ -1,4 +1,4 @@
-"""No real personal data, no outbound network calls: the safety statement in the README."""
+"""No real personal data, no third-party network calls: the safety statement in the README."""
 
 from __future__ import annotations
 
@@ -20,7 +20,10 @@ CREDENTIALS = re.compile(
     r"(?:sk-[A-Za-z0-9]{20,}|gh[pous]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
     r"|AKIA[0-9A-Z]{16})"
 )
-FORBIDDEN_IMPORTS = {"requests", "httpx", "urllib", "urllib3", "socket", "http", "boto3", "oss2"}
+# The only network client allowed in app/ is boto3, and it talks solely to the S3-compatible
+# object store configured through the S3_* environment variables (no endpoint in code).
+FORBIDDEN_IMPORTS = {"requests", "httpx", "urllib", "urllib3", "socket", "http", "oss2"}
+S3_VARS = ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_REGION")
 
 
 def _text_files() -> list[Path]:
@@ -47,7 +50,7 @@ def test_no_personal_data_or_credential_shapes(pattern: re.Pattern[str]) -> None
     assert hits == []
 
 
-def test_application_code_makes_no_outbound_calls() -> None:
+def test_application_code_imports_no_third_party_network_clients() -> None:
     offenders: list[str] = []
     for path in (ROOT / "app").rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -64,6 +67,14 @@ def test_application_code_makes_no_outbound_calls() -> None:
                 if name.split(".")[0] in FORBIDDEN_IMPORTS
             ]
     assert offenders == []
+
+
+def test_s3_settings_come_from_the_environment_only() -> None:
+    source = (ROOT / "app" / "storage.py").read_text(encoding="utf-8")
+    for name in S3_VARS:
+        assert f'"{name}"' in source, name
+    assert "http://" not in source and "https://" not in source  # no baked-in endpoint
+    assert "EXPORT_LINK_SECRET" not in source  # old local HMAC signing is gone
 
 
 def test_sample_packages_are_fictional_and_complete() -> None:

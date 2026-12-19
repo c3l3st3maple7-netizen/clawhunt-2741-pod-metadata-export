@@ -1,8 +1,11 @@
-"""Export package builder: authorization gate, zip layout, report.txt, export record.
+"""Export package builder: authorization gate, zip layout, report.txt, background job.
 
 Order of the pre-checks (mirrors the ticket): platform -> soft-delete -> episode status ->
-guest authorization -> storage reads. Nothing is written to the object store or to
-distribution_exports before every check has passed, so a refused export leaves no trace.
+guest authorization -> audio object. The POST handler runs them synchronously through
+`validate_export_request()` before it creates a `queued` record, so a refused export leaves
+no record and nothing in the object store. The zip itself is rendered and uploaded by
+`run_export_job()` after the 202 response has gone out; the record then moves
+queued -> processing -> completed (or failed with an `error_code`).
 """
 
 from __future__ import annotations
@@ -12,15 +15,17 @@ import io
 import json
 import uuid
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import READY_STATUSES, DistributionExport, Episode, EpisodeGuest, Guest
-from app.mapping import cover_sizes, map_metadata, plain_text, platform_rule
+from app.db import READY_STATUSES, DistributionExport, Episode, EpisodeGuest, Guest, SessionLocal
+from app.mapping import PlatformRule, cover_sizes, map_metadata, plain_text, platform_rule
 from app.storage import ObjectStore
 
 # Fixed entry timestamp so the same episode + platform always produce the same bytes.
@@ -37,12 +42,17 @@ class ExportError(Exception):
 
 
 @dataclass
-class ExportResult:
-    export: DistributionExport
-    file_key: str
+class PackagePayload:
+    """Everything the background job needs to finish an export."""
+
+    zip_bytes: bytes
     file_list: list[str]
     truncations: int
     cover_placeholder: bool = False
+
+
+def export_object_key(platform: str, episode_id: uuid.UUID, export_id: uuid.UUID) -> str:
+    return f"exports/{platform}/{episode_id}/{export_id}.zip"
 
 
 def episode_guests(
@@ -132,16 +142,18 @@ def csv_bytes(metadata: dict, headers: tuple[str, ...]) -> bytes:
 
 def _read_audio(storage: ObjectStore, episode: Episode) -> bytes:
     try:
-        return storage.path_for(episode.audio_key).read_bytes()
+        return storage.get_bytes(episode.audio_key)
     except (FileNotFoundError, PermissionError) as exc:
         raise ExportError("audio_missing", 409, {"key": episode.audio_key}) from exc
+    except Exception as exc:
+        raise ExportError("storage_error", 502) from exc
 
 
 def _read_cover(storage: ObjectStore, episode: Episode) -> bytes | None:
     if not episode.cover_image_key:
         return None
     try:
-        return storage.path_for(episode.cover_image_key).read_bytes()
+        return storage.get_bytes(episode.cover_image_key)
     except (FileNotFoundError, PermissionError):
         return None
 
@@ -153,21 +165,51 @@ def _add(archive: zipfile.ZipFile, name: str, data: bytes) -> None:
     archive.writestr(info, data)
 
 
-def build_package(
-    session: Session,
-    episode: Episode,
-    platform: str,
-    storage: ObjectStore,
-    created_by: uuid.UUID | None = None,
-) -> ExportResult:
+def _check_platform(platform: str) -> PlatformRule:
     try:
-        rule = platform_rule(platform)
+        return platform_rule(platform)
     except KeyError as exc:
         raise ExportError("unknown_platform", 422, {"platform": platform}) from exc
+
+
+def _check_episode_state(episode: Episode) -> None:
     if episode.deleted_at is not None:
         raise ExportError("episode_not_found", 404, {"episode_id": str(episode.id)})
     if episode.status not in READY_STATUSES:
         raise ExportError("episode_not_ready", 409, {"status": episode.status})
+
+
+def validate_export_request(
+    session: Session, episode: Episode, platform: str, storage: ObjectStore
+) -> None:
+    """Synchronous gate for POST .../exports: pass before a background job is queued.
+
+    platform -> soft-delete -> episode status -> guest authorization -> audio object.
+    A refusal creates no record and uploads nothing.
+    """
+    _check_platform(platform)
+    _check_episode_state(episode)
+    guests = episode_guests(session, episode.id, org_id=episode.org_id)
+    assert_authorized(guests)
+    try:
+        audio_present = storage.exists(episode.audio_key)
+    except PermissionError as exc:
+        raise ExportError("audio_missing", 409, {"key": episode.audio_key}) from exc
+    except Exception as exc:
+        raise ExportError("storage_unavailable", 503) from exc
+    if not audio_present:
+        raise ExportError("audio_missing", 409, {"key": episode.audio_key})
+
+
+def render_package(
+    session: Session,
+    episode: Episode,
+    platform: str,
+    storage: ObjectStore,
+) -> PackagePayload:
+    """Build the deterministic zip in memory (reads audio and cover from the object store)."""
+    rule = _check_platform(platform)
+    _check_episode_state(episode)
     guests = episode_guests(session, episode.id, org_id=episode.org_id)
     assert_authorized(guests)
 
@@ -210,26 +252,82 @@ def build_package(
     with zipfile.ZipFile(buffer, "w") as archive:
         for name in sorted(files):
             _add(archive, name, files[name])
-    file_key = f"exports/{platform}/{episode.id}/{uuid.uuid4()}.zip"
-    storage.put(file_key, buffer.getvalue())
-
-    record = DistributionExport(
-        org_id=episode.org_id,
-        site_id=episode.site_id,
-        episode_id=episode.id,
-        platform=platform,
-        file_key=file_key,
-        created_by=created_by,
-    )
-    session.add(record)
-    session.commit()
-    return ExportResult(
-        export=record,
-        file_key=file_key,
+    return PackagePayload(
+        zip_bytes=buffer.getvalue(),
         file_list=sorted(files),
         truncations=len(mapping.truncations),
         cover_placeholder=bool(placeholder_sizes),
     )
+
+
+def _mark_failed(session: Session, export_id: uuid.UUID, code: str) -> None:
+    record = session.get(DistributionExport, export_id)
+    if record is None:
+        return
+    record.status = "failed"
+    record.error_code = code
+    record.file_key = None
+    record.completed_at = datetime.now(UTC)
+    session.commit()
+
+
+def run_export_job(
+    export_id: uuid.UUID,
+    storage: ObjectStore,
+    session_factory: Callable[[], Session] = SessionLocal,
+) -> None:
+    """Background task: package the episode, upload the zip, finish the export record."""
+    session = session_factory()
+    try:
+        record = session.get(DistributionExport, export_id)
+        if record is None or record.deleted_at is not None:
+            return
+        record.status = "processing"
+        record.started_at = datetime.now(UTC)
+        session.commit()
+
+        episode = session.get(Episode, record.episode_id)
+        if episode is None:
+            _mark_failed(session, export_id, "episode_not_found")
+            return
+        try:
+            payload = render_package(session, episode, record.platform, storage)
+        except ExportError as exc:
+            _mark_failed(session, export_id, exc.code)
+            return
+        except Exception:
+            session.rollback()
+            _mark_failed(session, export_id, "packaging_failed")
+            return
+
+        file_key = export_object_key(record.platform, record.episode_id, export_id)
+        try:
+            storage.put(file_key, payload.zip_bytes, content_type="application/zip")
+        except Exception:
+            session.rollback()
+            _mark_failed(session, export_id, "storage_error")
+            return
+
+        try:
+            record = session.get(DistributionExport, export_id)
+            if record is None:
+                return
+            record.file_key = file_key
+            record.status = "completed"
+            record.truncated_fields = payload.truncations
+            record.cover_placeholder = payload.cover_placeholder
+            record.completed_at = datetime.now(UTC)
+            record.error_code = None
+            session.commit()
+        except Exception:
+            session.rollback()
+            try:
+                storage.delete(file_key)
+            except Exception:
+                pass
+            _mark_failed(session, export_id, "export_failed")
+    finally:
+        session.close()
 
 
 def package_file_list(episode: Episode) -> list[str]:

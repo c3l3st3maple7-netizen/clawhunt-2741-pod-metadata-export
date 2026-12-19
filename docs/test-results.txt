@@ -1,108 +1,169 @@
-# Test results — S6-POD-033 external podcast export packages
-# generated 2026-12-13 03:15 UTC by scripts/test.sh equivalent
+# Test results — S6-POD-033 external podcast export packages (rework v2)
+# Background packaging + S3-compatible object storage with 1-hour pre-signed URLs
+# generated 2026-12-19 17:24 UTC
+# real PostgreSQL 16.4 (TCP + SCRAM) · real S3-compatible HTTP server (moto ThreadedMotoServer / moto.server)
+# all absolute paths and the local throw-away database password are masked
+=============================== summary ===============================
 
 $ python -V
 Python 3.12.16
 
-$ server version
-PostgreSQL 16.4
+$ postgres server version
+PostgreSQL 16.4 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+
+$ packages
+moto 5.2.7 | boto3 1.45.5 | fastapi 0.165.0 | sqlalchemy 2.1.9 | pillow 13.0.0
 
 $ python -m ruff check --force-exclude .
 All checks passed!
 
 $ python -m mypy app tests migrations
-Success: no issues found in 20 source files
+Success: no issues found in 22 source files
 
 $ python -m pytest -v
 ============================= test session starts ==============================
-platform linux -- pytest-8.3.4 (paths trimmed)
+platform linux -- Python 3.12.16, pytest-8.3.4, pluggy-1.7.0 -- .venv-2741/bin/python
 cachedir: .pytest_cache
 rootdir: .
 configfile: pyproject.toml
 testpaths: tests
 plugins: anyio-4.16.0
-collecting ... collected 64 items
-tests/test_concurrency.py::test_parallel_exports_do_not_share_state PASSED [  1%]
-tests/test_export.py::test_package_contents_match_the_scope[xiaoyuzhou-title,subtitle,intro] PASSED [  3%]
-tests/test_export.py::test_package_contents_match_the_scope[ximalaya-album_title,title,summary] PASSED [  4%]
-tests/test_export.py::test_package_contents_match_the_scope[generic-title,subtitle,intro] PASSED [  6%]
-tests/test_export.py::test_metadata_json_has_exactly_the_promised_fields PASSED [  7%]
-tests/test_export.py::test_covers_are_square_jpegs_at_both_sizes PASSED  [  9%]
-tests/test_export.py::test_audio_is_packaged_byte_for_byte PASSED        [ 10%]
-tests/test_export.py::test_guest_without_podcast_platforms_gets_422_and_the_guest_name PASSED [ 12%]
-tests/test_export.py::test_authorization_is_checked_before_the_audio_object PASSED [ 14%]
-tests/test_export.py::test_missing_audio_object_is_reported_as_409 PASSED [ 15%]
-tests/test_export.py::test_draft_episode_is_refused PASSED               [ 17%]
-tests/test_export.py::test_soft_deleted_episode_is_not_exportable PASSED [ 18%]
-tests/test_export.py::test_unknown_episode_is_404 PASSED                 [ 20%]
-tests/test_export.py::test_published_episode_is_exportable PASSED        [ 21%]
-tests/test_export.py::test_unknown_platform_is_refused PASSED            [ 23%]
-tests/test_export.py::test_malformed_user_header_is_400_not_500 PASSED   [ 25%]
-tests/test_export.py::test_export_record_keeps_episode_platform_key_and_author PASSED [ 26%]
-tests/test_export.py::test_repeated_exports_get_their_own_keys PASSED    [ 28%]
-tests/test_export.py::test_export_history_can_be_listed_and_filtered PASSED [ 29%]
-tests/test_export.py::test_export_detail_rejects_a_mismatched_episode PASSED [ 31%]
-tests/test_export.py::test_export_plan_lists_the_zip_contents PASSED     [ 32%]
-tests/test_export.py::test_link_expires_after_an_hour PASSED             [ 34%]
-tests/test_export.py::test_bad_signature_is_rejected PASSED              [ 35%]
-tests/test_export.py::test_signature_is_bound_to_the_file_key PASSED     [ 37%]
+collecting ... collected 87 items
+
+tests/test_async.py::test_post_returns_queued_202_before_any_packaging PASSED [  1%]
+tests/test_async.py::test_running_the_queued_job_completes_the_export PASSED [  2%]
+tests/test_async.py::test_processing_state_is_reported_while_the_job_runs PASSED [  3%]
+tests/test_async.py::test_storage_failure_marks_the_export_failed_and_uploads_nothing PASSED [  4%]
+tests/test_async.py::test_audio_disappearing_after_enqueue_fails_the_job PASSED [  5%]
+tests/test_async.py::test_storage_outage_during_precheck_is_503_and_leaves_no_record PASSED [  6%]
+tests/test_async.py::test_refused_requests_are_never_queued_or_uploaded[episode0-422-guest_channel_not_authorized] PASSED [  8%]
+tests/test_async.py::test_refused_requests_are_never_queued_or_uploaded[episode1-409-episode_not_ready] PASSED [  9%]
+tests/test_async.py::test_refused_requests_are_never_queued_or_uploaded[episode2-409-audio_missing] PASSED [ 10%]
+tests/test_concurrency.py::test_parallel_exports_do_not_share_state PASSED [ 11%]
+tests/test_export.py::test_package_contents_match_the_scope[xiaoyuzhou-title,subtitle,intro] PASSED [ 12%]
+tests/test_export.py::test_package_contents_match_the_scope[ximalaya-album_title,title,summary] PASSED [ 13%]
+tests/test_export.py::test_package_contents_match_the_scope[generic-title,subtitle,intro] PASSED [ 14%]
+tests/test_export.py::test_post_returns_202_with_the_export_and_task_identifier PASSED [ 16%]
+tests/test_export.py::test_export_goes_through_the_background_task_and_ends_completed PASSED [ 17%]
+tests/test_export.py::test_metadata_json_has_exactly_the_promised_fields PASSED [ 18%]
+tests/test_export.py::test_covers_are_square_jpegs_at_both_sizes PASSED  [ 19%]
+tests/test_export.py::test_audio_is_packaged_byte_for_byte PASSED        [ 20%]
+tests/test_export.py::test_guest_without_podcast_platforms_gets_422_and_the_guest_name PASSED [ 21%]
+tests/test_export.py::test_authorization_is_checked_before_the_audio_object PASSED [ 22%]
+tests/test_export.py::test_missing_audio_object_is_reported_as_409 PASSED [ 24%]
+tests/test_export.py::test_draft_episode_is_refused PASSED               [ 25%]
+tests/test_export.py::test_soft_deleted_episode_is_not_exportable PASSED [ 26%]
+tests/test_export.py::test_unknown_episode_is_404 PASSED                 [ 27%]
+tests/test_export.py::test_published_episode_is_exportable PASSED        [ 28%]
+tests/test_export.py::test_unknown_platform_is_refused PASSED            [ 29%]
+tests/test_export.py::test_malformed_user_header_is_400_not_500 PASSED   [ 31%]
+tests/test_export.py::test_export_record_keeps_episode_platform_key_and_author PASSED [ 32%]
+tests/test_export.py::test_repeated_exports_get_their_own_keys PASSED    [ 33%]
+tests/test_export.py::test_export_history_can_be_listed_and_filtered PASSED [ 34%]
+tests/test_export.py::test_export_detail_rejects_a_mismatched_episode PASSED [ 35%]
+tests/test_export.py::test_export_plan_lists_the_zip_contents PASSED     [ 36%]
+tests/test_export.py::test_download_link_is_a_presigned_s3_url_for_one_hour PASSED [ 37%]
 tests/test_export.py::test_missing_object_behind_a_valid_link_is_404 PASSED [ 39%]
 tests/test_export.py::test_corrupted_cover_falls_back_to_a_placeholder_and_says_so PASSED [ 40%]
-tests/test_export.py::test_guest_list_is_capped_per_platform_and_reported PASSED [ 42%]
-tests/test_export.py::test_soft_deleted_and_foreign_guests_stay_out_of_the_package PASSED [ 43%]
-tests/test_export.py::test_download_is_marked_no_store PASSED            [ 45%]
-tests/test_export.py::test_health_endpoint PASSED                        [ 46%]
-tests/test_export.py::test_overlong_title_is_cut_and_listed_in_the_report PASSED [ 48%]
-tests/test_export.py::test_csv_is_one_physical_line_per_record PASSED    [ 50%]
-tests/test_export.py::test_csv_quotes_separators_inside_values PASSED    [ 51%]
-tests/test_mapping.py::test_truncation_cuts_at_the_last_sentence_end_inside_the_limit PASSED [ 53%]
-tests/test_mapping.py::test_truncation_keeps_text_that_already_fits PASSED [ 54%]
-tests/test_mapping.py::test_truncation_falls_back_to_a_hard_cut_without_sentence_marks PASSED [ 56%]
-tests/test_mapping.py::test_truncation_handles_degenerate_limits PASSED  [ 57%]
-tests/test_mapping.py::test_plain_text_strips_markup_and_keeps_sentence_marks PASSED [ 59%]
-tests/test_mapping.py::test_chapter_time_is_normalized_to_mm_ss PASSED   [ 60%]
-tests/test_mapping.py::test_chapter_text_skips_broken_rows_and_keeps_order PASSED [ 62%]
-tests/test_mapping.py::test_limits_come_from_the_yaml PASSED             [ 64%]
-tests/test_mapping.py::test_metadata_carries_every_field_the_platform_needs PASSED [ 65%]
-tests/test_mapping.py::test_tag_count_and_tag_length_are_both_enforced_and_reported PASSED [ 67%]
-tests/test_mapping.py::test_guest_list_is_capped_and_reported PASSED     [ 68%]
-tests/test_mapping.py::test_html_is_not_counted_against_the_platform_limit PASSED [ 70%]
-tests/test_mapping.py::test_truncation_line_mentions_field_limits_and_sample PASSED [ 71%]
-tests/test_migrations.py::test_alembic_head_matches_the_models PASSED    [ 73%]
-tests/test_migrations.py::test_migration_downgrades_cleanly PASSED       [ 75%]
-tests/test_privacy.py::test_no_personal_data_or_credential_shapes[[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}] PASSED [ 76%]
-tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?<!\\d)1[3-9]\\d{9}(?!\\d)] PASSED [ 78%]
-tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?<!\\d)\\d{6}(?:19|20)\\d{6}[0-9Xx](?!\\d)] PASSED [ 79%]
-tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?:sk-[A-Za-z0-9]{20,}|gh[pous]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})] PASSED [ 81%]
-tests/test_privacy.py::test_application_code_makes_no_outbound_calls PASSED [ 82%]
-tests/test_privacy.py::test_sample_packages_are_fictional_and_complete PASSED [ 84%]
-tests/test_samples.py::test_committed_sample_matches_a_fresh_export[xiaoyuzhou] PASSED [ 85%]
-tests/test_samples.py::test_committed_sample_matches_a_fresh_export[ximalaya] PASSED [ 87%]
-tests/test_samples.py::test_file_lists_describe_both_samples PASSED      [ 89%]
-tests/test_storage.py::test_keys_cannot_escape_the_storage_root PASSED   [ 90%]
-tests/test_storage.py::test_put_and_read_round_trip PASSED               [ 92%]
-tests/test_storage.py::test_a_missing_secret_is_refused PASSED           [ 93%]
-tests/test_storage.py::test_signed_url_verifies_inside_the_window PASSED [ 95%]
-tests/test_storage.py::test_expiry_boundary_is_exclusive PASSED          [ 96%]
-tests/test_storage.py::test_tampered_signature_and_key_are_rejected PASSED [ 98%]
-tests/test_storage.py::test_non_positive_ttl_is_a_programming_error PASSED [100%]
+tests/test_export.py::test_guest_list_is_capped_per_platform_and_reported PASSED [ 41%]
+tests/test_export.py::test_soft_deleted_and_foreign_guests_stay_out_of_the_package PASSED [ 42%]
+tests/test_export.py::test_download_is_served_by_the_object_store_as_application_zip PASSED [ 43%]
+tests/test_export.py::test_health_endpoint PASSED                        [ 44%]
+tests/test_export.py::test_overlong_title_is_cut_and_listed_in_the_report PASSED [ 45%]
+tests/test_export.py::test_csv_is_one_physical_line_per_record PASSED    [ 47%]
+tests/test_export.py::test_csv_quotes_separators_inside_values PASSED    [ 48%]
+tests/test_mapping.py::test_truncation_cuts_at_the_last_sentence_end_inside_the_limit PASSED [ 49%]
+tests/test_mapping.py::test_truncation_keeps_text_that_already_fits PASSED [ 50%]
+tests/test_mapping.py::test_truncation_falls_back_to_a_hard_cut_without_sentence_marks PASSED [ 51%]
+tests/test_mapping.py::test_truncation_handles_degenerate_limits PASSED  [ 52%]
+tests/test_mapping.py::test_plain_text_strips_markup_and_keeps_sentence_marks PASSED [ 54%]
+tests/test_mapping.py::test_chapter_time_is_normalized_to_mm_ss PASSED   [ 55%]
+tests/test_mapping.py::test_chapter_text_skips_broken_rows_and_keeps_order PASSED [ 56%]
+tests/test_mapping.py::test_limits_come_from_the_yaml PASSED             [ 57%]
+tests/test_mapping.py::test_metadata_carries_every_field_the_platform_needs PASSED [ 58%]
+tests/test_mapping.py::test_tag_count_and_tag_length_are_both_enforced_and_reported PASSED [ 59%]
+tests/test_mapping.py::test_guest_list_is_capped_and_reported PASSED     [ 60%]
+tests/test_mapping.py::test_html_is_not_counted_against_the_platform_limit PASSED [ 62%]
+tests/test_mapping.py::test_truncation_line_mentions_field_limits_and_sample PASSED [ 63%]
+tests/test_migrations.py::test_alembic_head_matches_the_models PASSED    [ 64%]
+tests/test_migrations.py::test_migration_downgrades_cleanly PASSED       [ 65%]
+tests/test_privacy.py::test_no_personal_data_or_credential_shapes[[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}] PASSED [ 66%]
+tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?<!\\d)1[3-9]\\d{9}(?!\\d)] PASSED [ 67%]
+tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?<!\\d)\\d{6}(?:19|20)\\d{6}[0-9Xx](?!\\d)] PASSED [ 68%]
+tests/test_privacy.py::test_no_personal_data_or_credential_shapes[(?:sk-[A-Za-z0-9]{20,}|gh[pous]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})] PASSED [ 70%]
+tests/test_privacy.py::test_application_code_imports_no_third_party_network_clients PASSED [ 71%]
+tests/test_privacy.py::test_s3_settings_come_from_the_environment_only PASSED [ 72%]
+tests/test_privacy.py::test_sample_packages_are_fictional_and_complete PASSED [ 73%]
+tests/test_samples.py::test_committed_sample_matches_a_fresh_export[xiaoyuzhou] PASSED [ 74%]
+tests/test_samples.py::test_committed_sample_matches_a_fresh_export[ximalaya] PASSED [ 75%]
+tests/test_samples.py::test_file_lists_describe_both_samples PASSED      [ 77%]
+tests/test_storage.py::test_from_env_requires_every_s3_variable PASSED   [ 78%]
+tests/test_storage.py::test_from_env_names_the_missing_variable[S3_ENDPOINT_URL] PASSED [ 79%]
+tests/test_storage.py::test_from_env_names_the_missing_variable[S3_BUCKET] PASSED [ 80%]
+tests/test_storage.py::test_from_env_names_the_missing_variable[S3_ACCESS_KEY_ID] PASSED [ 81%]
+tests/test_storage.py::test_from_env_names_the_missing_variable[S3_SECRET_ACCESS_KEY] PASSED [ 82%]
+tests/test_storage.py::test_from_env_names_the_missing_variable[S3_REGION] PASSED [ 83%]
+tests/test_storage.py::test_from_env_rejects_a_blank_variable PASSED     [ 85%]
+tests/test_storage.py::test_put_get_exists_delete_round_trip PASSED      [ 86%]
+tests/test_storage.py::test_signed_url_is_a_sigv4_presigned_get_for_one_hour PASSED [ 87%]
+tests/test_storage.py::test_default_ttl_is_one_hour PASSED               [ 88%]
+tests/test_storage.py::test_non_positive_ttl_is_a_programming_error PASSED [ 89%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[../escape.bin] PASSED [ 90%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[/etc/passwd] PASSED [ 91%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[a/../../b.bin] PASSED [ 93%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[] PASSED  [ 94%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[a//b.bin] PASSED [ 95%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[a/./b.bin] PASSED [ 96%]
+tests/test_storage.py::test_keys_cannot_escape_the_bucket_root[a\\b] PASSED [ 97%]
+tests/test_storage.py::test_ensure_bucket_is_idempotent PASSED           [ 98%]
+tests/test_storage.py::test_unknown_key_is_not_found PASSED              [100%]
+
 =============================== warnings summary ===============================
 ../.venv-2741/lib/python3.12/site-packages/fastapi/telemetry/_api.py:10
-   DeprecationWarning: The opentelemetry._logs module is deprecated since version 1.46.0 and will be removed in a future release. Use opentelemetry.logs instead.
+  .venv-2741/lib/python3.12/site-packages/fastapi/telemetry/_api.py:10: DeprecationWarning: The opentelemetry._logs module is deprecated since version 1.46.0 and will be removed in a future release. Use opentelemetry.logs instead.
     from opentelemetry._logs import Logger, LoggerProvider, SeverityNumber
+
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 64 passed, 1 warning in 48.01s ========================
+======================== 87 passed, 1 warning in 14.75s ========================
 
-$ sh scripts/smoke.sh  (real uvicorn + HTTP)
-TAMPERED 403 bad_signature
+$ sh scripts/smoke.sh   # real uvicorn + real moto S3 server + pre-signed URL HTTP download
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Episode, guest authorization tables and distribution_exports.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_export_status, Background packaging state on distribution_exports.
+seeded object storage: http://127.0.0.1:5055 bucket: podcast-exports
+POST 202 (34.9 ms)
+202 body: {"export_id": "a78ea4e1-f6bf-41ac-89e3-d54c3108f195", "task_id": "a78ea4e1-f6bf-41ac-89e3-d54c3108f195", "episode_id": "cccccccc-0000-0000-0000-000000000001", "platform": "xiaoyuzhou", "status": "queued", "status_url": "/api/admin/podcast/episodes/cccccccc-0000-0000-0000-000000000001/exports/a78ea4e1-f6bf-41ac-89e3-d54c3108f195"}
+Location: /api/admin/podcast/episodes/cccccccc-0000-0000-0000-000000000001/exports/a78ea4e1-f6bf-41ac-89e3-d54c3108f195
+observed statuses: queued -> processing -> completed
+download_url: http://127.0.0.1:5055/podcast-exports/exports/xiaoyuzhou/cccccccc-0000-0000-0000-000000000001/a78ea4e1-f6bf-41ac-89e3-d54c3108f195.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=smoke-access-key%2F20261219%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261219T172420Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=edd31f918d7ad39fa137ed0b11451158841e669ac8595d05efd820b788fde66b
+presign params: {"X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Credential": "smoke-access-key%2F20261219%2Fus-east-1%2Fs3%2Faws4_request", "X-Amz-Date": "20261219T172420Z", "X-Amz-Expires": "3600", "X-Amz-SignedHeaders": "host"} X-Amz-Signature=<64 hex>
+DOWNLOAD 200 application/zip 3086 sha256 61d0df54aa246935
 zip entries ['audio/ep-201.mp3', 'covers/cover-1400.jpg', 'covers/cover-3000.jpg', 'metadata.csv', 'metadata.json', 'report.txt']
-export report
-episode: 把会员空间做成产业连接器：从场地到生意的三次转身。会员企业如何共用一套增长方法
-episode id: cccccccc-0000-0000-0000-000000000001
-platform: xiaoyuzhou
-episode status: ready
-guests: 林 蔚, 周 予安
-chapters: 3
-
-truncated fiel
+report: export report | truncated fields: 2
+UNAUTHORIZED 422 {"code": "guest_channel_not_authorized", "platform_channel": "podcast_platforms", "guests": ["陈 未"]}
+export records: [('completed', 'exports/xiaoyuzhou/cccccccc-0000-0000-0000-000000000001/a78ea4e1-f6bf-41ac-89e3-d54c3108f195.zip')]
+bucket exports/ keys: ['exports/xiaoyuzhou/cccccccc-0000-0000-0000-000000000001/a78ea4e1-f6bf-41ac-89e3-d54c3108f195.zip']
+stored object == downloaded bytes: True
 smoke: OK
+
+$ residual postgres / uvicorn / moto processes after the gate: 0 running (one defunct zombie `postgres` pid 13 in the gate shell's own container, reaped when the shell exits; re-checked in a fresh shell: zero postgres/uvicorn/moto processes and ports 55741/5055/5056/8089 closed)
+
+rework coverage
+1. [minor] background packaging: POST .../exports validates synchronously, stores a queued
+   distribution_exports row and returns 202 with export_id/task_id/status_url before any zip is
+   built; GET .../exports/{export_id} reports queued -> processing -> completed (or failed with
+   error_code) and only then issues the download URL. Covered by tests/test_async.py (queued 202
+   with nothing uploaded, completed download equals the stored object, processing state while
+   the upload is gated, storage_error failure with nothing uploaded, audio_missing failure after
+   enqueue, storage_unavailable 503 during the pre-check, refused 422/409 requests never queued
+   or uploaded) and scripts/smoke.sh (observed statuses: queued -> processing -> completed).
+2. [minor] S3-compatible object storage + 1-hour pre-signed URL: app/storage.py::S3ObjectStorage
+   (boto3, SigV4, path-style) reads S3_ENDPOINT_URL/S3_BUCKET/S3_ACCESS_KEY_ID/
+   S3_SECRET_ACCESS_KEY/S3_REGION from the environment only, uploads the zip into the bucket
+   (exports/{platform}/{episode_id}/{export_id}.zip, ContentType application/zip) and returns
+   generate_presigned_url(ExpiresIn=3600). The old local directory store, /files route and HMAC
+   signing are removed. Covered by tests/test_storage.py and the real-HTTP upload + pre-signed
+   download in pytest and scripts/smoke.sh (HTTP GET 200 application/zip, zip CRCs valid, bytes
+   identical to the stored object; query carries X-Amz-Algorithm=AWS4-HMAC-SHA256,
+   X-Amz-Expires=3600, X-Amz-SignedHeaders=host and a 64-hex X-Amz-Signature).

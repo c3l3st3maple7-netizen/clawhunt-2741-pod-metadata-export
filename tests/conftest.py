@@ -1,27 +1,49 @@
-"""Fixtures: real PostgreSQL 16, a local object store, seeded data and the ASGI client."""
+"""Fixtures: real PostgreSQL 16, a real S3-compatible server (moto), seed data, ASGI client."""
 
 from __future__ import annotations
 
 import os
-import shutil
+import socket
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from moto.server import ThreadedMotoServer
 from sqlalchemy import text
 
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+psycopg://postgres:poc_local_pw@127.0.0.1:55741/qa_2741"
 )
-os.environ.setdefault("EXPORT_LINK_SECRET", "poc-export-secret-for-local-tests")
 
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.seed import seed_all, seed_storage  # noqa: E402
-from app.storage import LocalObjectStorage  # noqa: E402
+from app.storage import S3ObjectStorage  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+TEST_BUCKET = "podcast-exports-test"
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@pytest.fixture(scope="session", autouse=True)
+def moto_server() -> Iterator[str]:
+    """Run a real S3-compatible HTTP server and point the S3_* environment at it."""
+    port = _free_port()
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
+    server.start()
+    os.environ["S3_ENDPOINT_URL"] = f"http://127.0.0.1:{port}"
+    os.environ["S3_BUCKET"] = TEST_BUCKET
+    os.environ["S3_ACCESS_KEY_ID"] = "test-access-key"
+    os.environ["S3_SECRET_ACCESS_KEY"] = "test-secret-key"
+    os.environ["S3_REGION"] = "us-east-1"
+    try:
+        yield os.environ["S3_ENDPOINT_URL"]
+    finally:
+        server.stop()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -33,16 +55,17 @@ def database_version() -> Iterator[None]:
 
 
 @pytest.fixture()
-def storage(tmp_path: Path) -> Iterator[LocalObjectStorage]:
-    root = tmp_path / "objects"
-    store = LocalObjectStorage(root)
+def storage(moto_server: str) -> Iterator[S3ObjectStorage]:
+    store = S3ObjectStorage.from_env()
+    store.ensure_bucket()
+    for key in store.list_keys():
+        store.delete(key)
     seed_storage(store)
     yield store
-    shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture()
-def session(storage: LocalObjectStorage) -> Iterator[object]:
+def session(storage: S3ObjectStorage) -> Iterator[object]:
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     db = SessionLocal()
@@ -55,6 +78,6 @@ def session(storage: LocalObjectStorage) -> Iterator[object]:
 
 
 @pytest.fixture()
-def client(session: object, storage: LocalObjectStorage) -> Iterator[TestClient]:
+def client(session: object, storage: S3ObjectStorage) -> Iterator[TestClient]:
     with TestClient(create_app(storage)) as test_client:
         yield test_client

@@ -107,7 +107,14 @@ class DistributionExport(Base):
         ForeignKey("pod_export_episode.id", ondelete="CASCADE"), index=True
     )
     platform: Mapped[str] = mapped_column(String(24), index=True)
-    file_key: Mapped[str] = mapped_column(String(400))
+    # queued -> processing -> completed | failed (the background packaging task).
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    file_key: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    truncated_fields: Mapped[int | None] = mapped_column(nullable=True)
+    cover_placeholder: Mapped[bool | None] = mapped_column(nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

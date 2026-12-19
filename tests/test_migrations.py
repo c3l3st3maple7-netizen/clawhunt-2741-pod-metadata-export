@@ -6,7 +6,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import DateTime, Integer, String, Text, Uuid, inspect, text
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, Uuid, inspect, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.db import Base, engine
@@ -36,6 +36,8 @@ def _canonical(type_: object) -> str:
         return "text"
     if isinstance(type_, String):
         return f"varchar({type_.length})"
+    if isinstance(type_, Boolean):
+        return "boolean"
     if isinstance(type_, DateTime):
         return "timestamptz" if type_.timezone else "timestamp"
     if isinstance(type_, Integer):

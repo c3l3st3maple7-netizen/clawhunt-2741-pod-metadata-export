@@ -11,14 +11,13 @@ from __future__ import annotations
 import io
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.db import Episode, EpisodeGuest, Guest
-from app.storage import LocalObjectStorage
+from app.storage import ObjectStore
 
 ORG = uuid.UUID("11111111-1111-1111-1111-111111111111")
 SITE = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -80,13 +79,21 @@ def _link(episode: Episode, guest: Guest, position: int, **values: Any) -> Episo
     )
 
 
-def seed_storage(storage: LocalObjectStorage) -> None:
-    storage.put("audio/ep-201.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 2048)
-    storage.put("audio/ep-202.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 1024)
+def seed_storage(storage: ObjectStore) -> None:
+    storage.put(
+        "audio/ep-201.mp3",
+        b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 2048,
+        content_type="audio/mpeg",
+    )
+    storage.put(
+        "audio/ep-202.mp3",
+        b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 1024,
+        content_type="audio/mpeg",
+    )
     buffer = io.BytesIO()
     Image.new("RGB", (2000, 1000), (20, 80, 140)).save(buffer, format="JPEG", quality=85)
-    storage.put("covers/original-wide.jpg", buffer.getvalue())
-    storage.put("covers/broken.jpg", b"not really an image")
+    storage.put("covers/original-wide.jpg", buffer.getvalue(), content_type="image/jpeg")
+    storage.put("covers/broken.jpg", b"not really an image", content_type="image/jpeg")
 
 
 def seed_all(session: Session) -> None:
@@ -203,7 +210,3 @@ def seed_all(session: Session) -> None:
         ]
     )
     session.commit()
-
-
-def storage_root() -> Path:
-    return Path(__file__).resolve().parent.parent / "var" / "objects"

@@ -1,23 +1,20 @@
 """ASGI entry point: `uvicorn app.asgi:app` serves the real HTTP endpoints.
 
-The object store root comes from EXPORT_STORAGE_ROOT (default var/objects); the signing
-secret from EXPORT_LINK_SECRET; the database from DATABASE_URL. Nothing else is required.
+The database comes from DATABASE_URL and the S3-compatible object store from
+S3_ENDPOINT_URL / S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY / S3_REGION.
+Nothing else is required.
 """
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 from fastapi import FastAPI
 
 from app.main import create_app
-from app.storage import LocalObjectStorage
+from app.storage import S3ObjectStorage
 
 
 def make_app() -> FastAPI:
-    root = Path(os.environ.get("EXPORT_STORAGE_ROOT", "var/objects"))
-    return create_app(LocalObjectStorage(root))
+    return create_app(S3ObjectStorage.from_env())
 
 
 app = make_app()

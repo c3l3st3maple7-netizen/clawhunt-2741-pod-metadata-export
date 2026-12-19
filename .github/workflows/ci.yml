@@ -29,7 +29,6 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/qa_2741
-      EXPORT_LINK_SECRET: ci-export-link-secret-value
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,9 +54,30 @@ jobs:
         run: python -m ruff check --force-exclude .
       - name: Types
         run: python -m mypy app tests migrations
-      - name: Tests
+      - name: Tests (pytest starts an in-process moto S3 server; real PostgreSQL 16 over TCP)
         run: python -m pytest -v
-      - name: Regenerate samples and check the committed ones are identical
+      - name: Samples reproducible + real HTTP smoke (uvicorn + background task + S3-compatible moto server)
         run: |
-          python scripts/make_samples.py
+          nohup python -m moto.server -H 127.0.0.1 -p 5056 > moto-samples.log 2>&1 &
+          MOTO_PID=$!
+          python - <<'PY'
+          import socket, time
+          for _ in range(80):
+              try:
+                  socket.create_connection(("127.0.0.1", 5056), timeout=1).close()
+                  print("moto server is up on 127.0.0.1:5056")
+                  break
+              except OSError:
+                  time.sleep(0.25)
+          else:
+              raise SystemExit("moto server did not start")
+          PY
+          S3_ENDPOINT_URL=http://127.0.0.1:5056 \
+          S3_BUCKET=podcast-exports \
+          S3_ACCESS_KEY_ID=ci-access-key \
+          S3_SECRET_ACCESS_KEY=ci-secret-key \
+          S3_REGION=us-east-1 \
+            python scripts/make_samples.py
           git diff --exit-code samples/
+          kill $MOTO_PID || true
+          sh scripts/smoke.sh

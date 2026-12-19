@@ -1,4 +1,10 @@
-"""HTTP layer: export creation, signed download, export history (S6-POD-033).
+"""HTTP layer: export creation, background packaging status, export history (S6-POD-033).
+
+`POST .../exports` validates the request, stores a `queued` export record and returns 202
+with the task/export identifier; the zip is assembled, uploaded to the S3-compatible
+object store and the record finished by a background task. `GET .../exports/{export_id}`
+reports `queued` / `processing` / `completed` / `failed`, and once completed carries a
+1-hour pre-signed URL signed by the object storage service.
 
 Authentication/authorization for the admin console is provided by the platform gateway
 (the `X-User-Id` header it injects); this service validates the header's shape and records
@@ -8,20 +14,26 @@ it as `created_by`. See README "integration points".
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import DistributionExport, Episode, SessionLocal
-from app.export import ExportError, build_package, package_file_list
-from app.storage import LinkExpired, LocalObjectStorage
+from app.export import (
+    ExportError,
+    package_file_list,
+    run_export_job,
+    validate_export_request,
+)
+from app.storage import LINK_TTL_SECONDS, ObjectStore
 
 PLATFORMS = ("xiaoyuzhou", "ximalaya", "generic")
-LINK_TTL_SECONDS = 3600
+
+TaskRunner = Callable[[Callable[[], None]], None]
 
 
 class ExportIn(BaseModel):
@@ -52,11 +64,14 @@ def _episode_or_404(session: Session, episode_id: uuid.UUID) -> Episode:
     return episode
 
 
-def create_app(storage: LocalObjectStorage | None = None) -> FastAPI:
+def create_app(
+    storage: ObjectStore | None = None,
+    task_runner: TaskRunner | None = None,
+) -> FastAPI:
     app = FastAPI(title="S6-POD-033 external podcast export packages")
     store = storage
 
-    def _store() -> LocalObjectStorage:
+    def _store() -> ObjectStore:
         if store is None:  # pragma: no cover - startup misconfiguration
             raise HTTPException(status_code=503, detail={"code": "storage_not_configured"})
         return store
@@ -69,6 +84,8 @@ def create_app(storage: LocalObjectStorage | None = None) -> FastAPI:
     def create_export(
         episode_id: uuid.UUID,
         body: ExportIn,
+        response: Response,
+        background: BackgroundTasks,
         session: Session = Depends(get_session),
         x_user_id: str | None = Header(default=None),
     ) -> dict:
@@ -76,23 +93,39 @@ def create_app(storage: LocalObjectStorage | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail={"code": "unknown_platform"})
         created_by = _user_id(x_user_id)
         episode = _episode_or_404(session, episode_id)
+        store_ref = _store()
         try:
-            result = build_package(session, episode, body.platform, _store(), created_by)
+            validate_export_request(session, episode, body.platform, store_ref)
         except ExportError as exc:
             raise HTTPException(
                 status_code=exc.status_code, detail={"code": exc.code, **exc.detail}
             ) from exc
-        url = _store().signed_url(result.file_key, ttl_seconds=LINK_TTL_SECONDS)
+
+        record = DistributionExport(
+            org_id=episode.org_id,
+            site_id=episode.site_id,
+            episode_id=episode.id,
+            platform=body.platform,
+            status="queued",
+            created_by=created_by,
+        )
+        session.add(record)
+        session.commit()
+
+        status_url = f"/api/admin/podcast/episodes/{episode.id}/exports/{record.id}"
+        job: Callable[[], None] = partial(run_export_job, record.id, store_ref, SessionLocal)
+        if task_runner is not None:
+            task_runner(job)
+        else:
+            background.add_task(job)
+        response.headers["Location"] = status_url
         return {
-            "export_id": str(result.export.id),
+            "export_id": str(record.id),
+            "task_id": str(record.id),
             "episode_id": str(episode.id),
             "platform": body.platform,
-            "status": "packed",
-            "download_url": url,
-            "expires_in": LINK_TTL_SECONDS,
-            "files": result.file_list,
-            "truncated_fields": result.truncations,
-            "cover_placeholder": result.cover_placeholder,
+            "status": "queued",
+            "status_url": status_url,
         }
 
     @app.get("/api/admin/podcast/episodes/{episode_id}/exports")
@@ -127,43 +160,27 @@ def create_app(storage: LocalObjectStorage | None = None) -> FastAPI:
         if row is None or row.episode_id != episode_id or row.deleted_at is not None:
             raise HTTPException(status_code=404, detail={"code": "export_not_found"})
         payload = _export_row(row)
-        payload["download_url"] = _store().signed_url(row.file_key, ttl_seconds=LINK_TTL_SECONDS)
-        payload["expires_in"] = LINK_TTL_SECONDS
+        if row.status == "completed" and row.file_key:
+            episode = session.get(Episode, episode_id)
+            payload["download_url"] = _store().signed_url(
+                row.file_key, ttl_seconds=LINK_TTL_SECONDS
+            )
+            payload["expires_in"] = LINK_TTL_SECONDS
+            payload["files"] = package_file_list(episode) if episode is not None else None
+            payload["truncated_fields"] = row.truncated_fields
+            payload["cover_placeholder"] = row.cover_placeholder
+        else:
+            payload["download_url"] = None
+            payload["expires_in"] = None
+            payload["files"] = None
+            payload["truncated_fields"] = None
+            payload["cover_placeholder"] = None
         return payload
 
     @app.get("/api/admin/podcast/episodes/{episode_id}/export-plan")
     def export_plan(episode_id: uuid.UUID, session: Session = Depends(get_session)) -> dict:
         episode = _episode_or_404(session, episode_id)
         return {"files": package_file_list(episode)}
-
-    @app.get("/files/{file_key:path}")
-    def download(
-        file_key: str,
-        expires: int = Query(...),
-        signature: str = Query(...),
-    ) -> FileResponse:
-        store_ref = _store()
-        try:
-            store_ref.verify(file_key, expires, signature)
-        except LinkExpired as exc:
-            raise HTTPException(status_code=403, detail={"code": "link_expired"}) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail={"code": "bad_signature"}) from exc
-        try:
-            path = store_ref.path_for(file_key)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail={"code": "bad_signature"}) from exc
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail={"code": "file_not_found"})
-        return FileResponse(
-            path,
-            media_type="application/zip" if path.suffix == ".zip" else "application/octet-stream",
-            filename=path.name,
-            headers={
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
 
     return app
 
@@ -173,7 +190,11 @@ def _export_row(row: DistributionExport) -> dict:
         "id": str(row.id),
         "episode_id": str(row.episode_id),
         "platform": row.platform,
+        "status": row.status,
         "file_key": row.file_key,
+        "error_code": row.error_code,
         "created_by": str(row.created_by) if row.created_by else None,
         "created_at": row.created_at.isoformat(),
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
     }
